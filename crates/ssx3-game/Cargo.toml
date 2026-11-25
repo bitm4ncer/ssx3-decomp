@@ -1,0 +1,62 @@
+[package]
+name = "ssx3-game"
+description = "Hand-written, typed Rust replacements for recompiled SSX 3 functions (phase 2 of docs/plans/roadmap.md)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+build = "build.rs"
+
+# Depends on the generated crates (to install replacements into their slots);
+# they never depend on this crate, so editing it only rebuilds it and relinks.
+[dependencies]
+ssx3-ee-rt = { path = "../ssx3-ee-rt" }
+# The generated EE code (the crate root aliases it as `ssx3_ee`).
+ssx3-ee-threads = { path = "../../generated/ee/game", package = "ssx3-ee", optional = true }
+ssx3-core = { path = "../ssx3-core" }
+ssx3-plugin = { path = "../ssx3-plugin" }
+ssx3-vu = { path = "../ssx3-vu" }
+# Draw capture (capture.rs) records `ssx3_render::direct` commands.
+ssx3-render = { path = "../ssx3-render" }
+ssx3-mpeg = { path = "../ssx3-mpeg" }
+# Plugin peak pictures (game/fe/pluginpic.rs).
+png = "0.18.1"
+
+# Work packages from eaaa404^:docs/investigation/phase2-candidates.md. Each is its own
+# module behind a feature so packages can be developed in parallel without
+# breaking each other's builds; reviewed packages are added to `default`.
+[features]
+default = ["packages", "ee-threads"]
+packages = ["math", "anim", "camera", "state", "render", "sound", "util", "dispatch", "rider_states", "skeleton", "world", "ai", "ui", "audio", "containers", "chase", "rider_logic", "world_cache", "world_painter", "graphics", "streaming", "replay_script", "snd_lib", "audio_system"]
+ee-threads = ["dep:ssx3-ee-threads"]
+math = []
+anim = []
+camera = []
+render = []
+sound = []
+state = []
+util = []
+dispatch = []
+rider_states = []
+skeleton = []
+# chase uses camera's typed views.
+chase = ["camera"]
+ai = []
+world = []
+ui = []
+audio = []
+containers = []
+
+snd_lib = []
+audio_system = []
+oc643 = []
+oc658 = []
+world_painter = []
+rider_logic = []
+graphics = []
+streaming = []
+replay_script = []
+world_cache = []
+[dev-dependencies]
+ssx3-ee-rt = { path = "../ssx3-ee-rt", features = ["dirty-pages", "calltrace"] }
+# A real machine (VU0 included) for the differential tests in src/difftest.rs.
+ssx3-ps2 = { path = "../ssx3-ps2" }
