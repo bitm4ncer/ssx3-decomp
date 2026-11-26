@@ -123,4 +123,32 @@ impl Disc {
         }
         Some(cur)
     }
+
+    /// Every file on the disc, directories recursed in record order, with
+    /// their full paths (`/DATA/UI/FE_1.SSH`; the `;1` versions dropped).
+    pub fn walk(&mut self) -> Vec<Entry> {
+        let pvd = self.read_vec(16, 1);
+        let root = &pvd[156..156 + 34];
+        let root = Entry {
+            name: String::new(),
+            sector: u32::from_le_bytes(root[2..6].try_into().unwrap()),
+            size: u32::from_le_bytes(root[10..14].try_into().unwrap()),
+            dir: true,
+        };
+        let mut out = Vec::new();
+        self.walk_dir(&root, String::new(), &mut out);
+        out
+    }
+
+    fn walk_dir(&mut self, dir: &Entry, path: String, out: &mut Vec<Entry>) {
+        for e in self.list(dir.sector, dir.size) {
+            let name = e.name.split(';').next().unwrap().to_string();
+            let p = format!("{path}/{}", name);
+            if e.dir {
+                self.walk_dir(&e, p, out);
+            } else {
+                out.push(Entry { name: p, ..e });
+            }
+        }
+    }
 }

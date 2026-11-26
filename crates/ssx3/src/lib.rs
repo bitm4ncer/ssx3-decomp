@@ -24,6 +24,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Fullscreen, Window, WindowId};
 
+mod dump_textures;
 mod headless;
 mod icon;
 mod plugins_cli;
@@ -709,6 +710,9 @@ pub fn run(plugins: Vec<Box<dyn ssx3_engine::ssx3_plugin::Plugin>>) {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("plugins") {
         std::process::exit(plugins_cli::run(&args[2..], &plugins));
+    }
+    if args.get(1).map(String::as_str) == Some("dump-textures") {
+        std::process::exit(dump_textures::run(&args[2..]));
     }
     env_logger::init();
     let engine = Engine::boot(EngineConfig {

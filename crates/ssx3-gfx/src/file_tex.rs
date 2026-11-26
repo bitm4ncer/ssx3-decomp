@@ -240,8 +240,8 @@ mod tests {
     /// palette bytes.
     fn fixture(kind: u8, w: u16, h: u16, pixels: &[u8], clut: &[u8]) -> Vec<u8> {
         let mut d = Vec::new();
-        d.extend_from_slice(&0u32.to_le_bytes()); // +0: size (patched below)
-        d.extend_from_slice(&0u32.to_le_bytes()); // +4
+        d.extend_from_slice(b"SHPS"); // +0: the magic
+        d.extend_from_slice(&0u32.to_le_bytes()); // +4: size (patched below)
         d.extend_from_slice(&1u32.to_le_bytes()); // +8: entry count
         d.extend_from_slice(&0u32.to_le_bytes()); // +12
         d.extend_from_slice(b"test"); // +16: the entry's name
@@ -259,7 +259,7 @@ mod tests {
         d.extend_from_slice(&[0u8; 6]);
         d.extend_from_slice(clut);
         let size = d.len() as u32;
-        d[0..4].copy_from_slice(&size.to_le_bytes());
+        d[4..8].copy_from_slice(&size.to_le_bytes());
         d
     }
 
