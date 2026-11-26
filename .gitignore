@@ -55,3 +55,7 @@ tools/.reorg-units.json
 # Standalone builds (tools/bundle.py): they contain the game
 /dist/
 /target-*/
+
+.cargo/.cargo/
+.config/.config/
+tools/__pycache__/
