@@ -82,6 +82,16 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
         "RiderMetrix_ShowHUDNumber",
     ),
     (0x001f_10f8, hud_align_elem_pos, "HUD_AlignElemPos"),
+    (
+        0x0020_eda0,
+        hud_progress_meter_slide,
+        "cOVStateHUD1P_DrawProgressMeter",
+    ),
+    (
+        0x0020_fb40,
+        hud_progress_meter_slide,
+        "cOVStateHUD1P_DrawProgressMeterMP",
+    ),
     (0x0039_1cb0, font_draw_text, "Font_DrawText"),
     (
         0x0039_2908,
@@ -284,6 +294,59 @@ pub fn hud_get_elem_size(c: &mut Cpu) {
 
 // ---------------------------------------------------------------------------
 // Trick HUD messages (cHUDFX, RiderMetrix).
+
+/// The edge slide on the race progress meter: the map draws its own
+/// DeferMan records (no element getters), so the slide reaches it through
+/// the renderer — this hook records which buckets the draw created: the
+/// bucket pool is a bump allocator, so a bucket allocated during the call
+/// has a higher address than every bucket allocated earlier in the frame
+/// (`max_addr` before the call). The map's buckets and the slide in frame
+/// buffer pixels go to the renderer (`ssx3_core::hud`).
+pub fn hud_progress_meter_slide(c: &mut Cpu) {
+    use ssx3_ee as ee;
+    let gm = c.bus.ram_u32(0x004a_5b80);
+    let defer = if gm != 0 { c.bus.ram_u32(gm + 0x18f0) } else { 0 };
+    let d = hud_edge();
+    let mp = c.pc == 0x0020_fb40;
+    if defer < 0x1000 || d <= 0.5 || !in_race(c) || game_paused(c) {
+        if mp {
+            ee::s05::f_0020fb40__generated(c);
+        } else {
+            ee::s05::f_0020eda0__generated(c);
+        }
+        return;
+    }
+    let list = c.bus.ram_u32(defer + 0x67ca8);
+    let mut max_addr = 0u32;
+    if list >= 0x1000 {
+        let ns = c.bus.ram_u32(defer + 0x67ca4).min(2048);
+        for i in 0..ns {
+            max_addr = max_addr.max(c.bus.ram_u32(list.wrapping_add(i * 8 + 4)));
+        }
+    }
+    if mp {
+        ee::s05::f_0020fb40__generated(c);
+    } else {
+        ee::s05::f_0020eda0__generated(c);
+    }
+    let mut map_buckets = Vec::new();
+    if list >= 0x1000 {
+        let ns = c.bus.ram_u32(defer + 0x67ca4).min(2048);
+        for i in 0..ns {
+            let b = c.bus.ram_u32(list.wrapping_add(i * 8 + 4));
+            if b > max_addr {
+                map_buckets.push(b);
+            }
+        }
+    }
+    // The slide in frame buffer pixels: the game's 2D transform squeezes
+    // the HUD's 640-wide space into the central ~75.5% of the window.
+    let slide = d * 0.785;
+    if let Ok(mut pm) = ssx3_core::hud::PROGRESS_MAP.lock() {
+        *pm = (slide, map_buckets);
+    }
+}
+
 
 /// `cHUDFX_SetText(fx, const char* text)` (0x117008): copies the text into
 /// the message's buffer at +0x18 (a null text gives an empty string).

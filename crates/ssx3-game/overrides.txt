@@ -9525,3 +9525,4 @@
 0x00258870    cGameComm_SetTimeoutTimer
 # tick rate: rail alignment
 0x0013af28    RiderRailslideState_Update
+0x0020fb40    cOVStateHUD1P_DrawProgressMeterMP

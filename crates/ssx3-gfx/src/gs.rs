@@ -313,6 +313,9 @@ pub struct Gs {
     /// `hud_squeeze` around the frame's centre, main target only).
     pub hud: bool,
     pub hud_squeeze: f32,
+    /// Extra shift for the primitives now coming (frame buffer pixels):
+    /// the race progress map's buckets (see `ssx3_core::hud`).
+    pub hud_slide: f32,
     /// The tag of the batches now coming.
     pub tag: Tag,
     /// This frame's terrain camera (ambient occlusion).
@@ -400,6 +403,7 @@ impl Gs {
         self.capture = None;
         self.zalpha = false;
         self.fog_cluts.clear();
+        self.hud_slide = 0.0;
     }
 
     /// IMAGE data for the transfer in progress.
@@ -920,12 +924,12 @@ impl Gs {
             } else {
                 [q.s * ss, q.t * ts, q.q, 0.0]
             };
-            let x = if self.hud && self.hud_squeeze != 1.0 && st.target == self.main_fbp {
+            let mut x = q.x;
+            if self.hud && self.hud_squeeze != 1.0 && st.target == self.main_fbp {
                 let cx = self.size.0 as f32 / 2.0;
-                cx + (q.x - cx) * self.hud_squeeze
-            } else {
-                q.x
-            };
+                x = cx + (x - cx) * self.hud_squeeze;
+            }
+            x += self.hud_slide;
             self.verts.push(Vtx {
                 pos: [x, q.y, (q.z.min(zmax) as f64 * zscale) as f32],
                 fog: q.fog as f32,

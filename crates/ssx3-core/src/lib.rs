@@ -15,6 +15,7 @@ pub mod devices;
 pub mod elf;
 pub mod gs;
 pub mod hash;
+pub mod hud;
 pub mod iso;
 pub mod memory;
 pub mod memory_map;

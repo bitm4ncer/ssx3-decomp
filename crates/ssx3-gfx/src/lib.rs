@@ -3205,6 +3205,12 @@ impl Build {
         let mut p3_masked = true;
         let mut phase2_started = false;
         let mut cur: Option<usize> = None;
+        // The race progress map's buckets and their slide (the game's HUD
+        // hook publishes them; `SSX3_HUD_EDGE`).
+        let progress_map = ssx3_core::hud::PROGRESS_MAP.lock().ok().map(|pm| {
+            let (slide, buckets) = (&pm.0, &pm.1);
+            (slide.to_owned(), buckets.to_owned())
+        });
         // Debug: SSX3_GFX_SKIP=n,m,... drops those draws' payloads.
         // (`a-b` ranges too.)
         let skip = &dbg.skip;
@@ -3255,6 +3261,15 @@ impl Build {
                     if cur != Some(n) {
                         cur = Some(n);
                         b.gs.hud = draws.get(n).is_some_and(|d| d.state.layer >= 9);
+                        b.gs.hud_slide = progress_map
+                            .as_ref()
+                            .and_then(|(slide, buckets)| {
+                                draws
+                                    .get(n)
+                                    .filter(|d| buckets.contains(&d.bucket))
+                                    .map(|_| *slide)
+                            })
+                            .unwrap_or(0.0);
                         if let Some(d) = draws.get(n) {
                             if tracing {
                                 label(
