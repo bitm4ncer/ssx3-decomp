@@ -20,6 +20,7 @@ pub mod memory;
 pub mod memory_map;
 pub mod pack;
 pub mod platform_paths;
+pub mod refpack;
 pub mod syscall;
 
 pub use devices::Devices;

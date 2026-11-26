@@ -23,6 +23,7 @@ mod bake_blur;
 pub mod debug;
 mod depth_query;
 mod draw;
+pub mod file_tex;
 pub mod gs;
 mod options;
 pub mod pack;

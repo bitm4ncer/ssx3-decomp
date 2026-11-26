@@ -90,6 +90,13 @@ impl Pack {
     pub fn dump(&mut self, k: &TexKey, d: &Decoded) {
         let Some(dir) = &self.dump else { return };
         let n = name(k);
+        if std::env::var_os("SSX3_TEX_KEYS").is_some() {
+            // TEMPORARY diagnostic (offline-extractor parity spike).
+            eprintln!(
+                "[texkey] {n} fmt={:#x} tex0={:#x} texa={:#x} hash={:#x} {}x{}",
+                k.format, k.tex0, k.texa, k.hash, d.width, d.height
+            );
+        }
         if !self.dumped.insert(n.clone()) {
             return;
         }
@@ -133,7 +140,7 @@ impl Pack {
     }
 }
 
-fn write_png(path: &std::path::Path, w: u32, h: u32, rgba: &[u8]) -> Result<(), String> {
+pub(crate) fn write_png(path: &std::path::Path, w: u32, h: u32, rgba: &[u8]) -> Result<(), String> {
     let f = std::fs::File::create(path).map_err(|e| e.to_string())?;
     let mut enc = png::Encoder::new(std::io::BufWriter::new(f), w, h);
     enc.set_color(png::ColorType::Rgba);
