@@ -172,6 +172,41 @@ impl App {
                     axis(gilrs::Axis::LeftStickX, false),
                     axis(gilrs::Axis::LeftStickY, true),
                 ];
+                // SSX3_STICK_TRICKS: a stick also presses the d-pad, so the
+                // trick spins (d-pad in the original scheme) work from the
+                // sticks: "left", "right" or unset (the cross pad only).
+                match ssx3_core::config::var("SSX3_STICK_TRICKS").as_str() {
+                    "left" | "right" => {
+                        let sx = pad.value(if ssx3_core::config::var("SSX3_STICK_TRICKS")
+                            == "right"
+                        {
+                            gilrs::Axis::RightStickX
+                        } else {
+                            gilrs::Axis::LeftStickX
+                        });
+                        let sy = pad.value(if ssx3_core::config::var("SSX3_STICK_TRICKS")
+                            == "right"
+                        {
+                            gilrs::Axis::RightStickY
+                        } else {
+                            gilrs::Axis::LeftStickY
+                        });
+                        // gilrs Y is up-positive; the d-pad is active-high.
+                        if sy > 0.5 {
+                            *buttons |= 1 << 4; // up
+                        }
+                        if sx > 0.5 {
+                            *buttons |= 1 << 5; // right
+                        }
+                        if sy < -0.5 {
+                            *buttons |= 1 << 6; // down
+                        }
+                        if sx < -0.5 {
+                            *buttons |= 1 << 7; // left
+                        }
+                    }
+                    _ => {}
+                }
             }
         }
         if open_menu && self.menu.is_none() {
