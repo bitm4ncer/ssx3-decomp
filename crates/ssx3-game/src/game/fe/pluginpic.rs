@@ -131,8 +131,67 @@ pub fn resize_square(w: usize, h: usize, rgba: &[u8]) -> Vec<u8> {
     out
 }
 
-// ------------------------------------------------------------- quantization
+/// Resize to `tw`x`th` (same filter as [`resize_square`]); used to compensate
+/// the picture frame's aspect so a square card is not stretched on screen.
+pub fn resize_into(w: usize, h: usize, rgba: &[u8], tw: usize, th: usize) -> Vec<u8> {
+    let mut out = vec![0u8; tw * th * 4];
+    for y in 0..th {
+        for x in 0..tw {
+            let (x0, x1) = (x * w, (x + 1) * w);
+            let (y0, y1) = (y * h, (y + 1) * h);
+            let (mut r, mut g, mut b, mut a, mut n) = (0u64, 0u64, 0u64, 0u64, 0u64);
+            let mut add = |sx: usize, sy: usize, weight: u64| {
+                let p = &rgba[(sy * w + sx) * 4..][..4];
+                let al = p[3] as u64 * weight;
+                r += p[0] as u64 * al;
+                g += p[1] as u64 * al;
+                b += p[2] as u64 * al;
+                a += al;
+                n += weight;
+            };
+            if w >= tw && h >= th {
+                for sy in y0 / th..y1.div_ceil(th) {
+                    for sx in x0 / tw..x1.div_ceil(tw) {
+                        let cx = (x1.min((sx + 1) * tw)).saturating_sub(x0.max(sx * tw));
+                        let cy = (y1.min((sy + 1) * th)).saturating_sub(y0.max(sy * th));
+                        if cx * cy > 0 {
+                            add(sx.min(w - 1), sy.min(h - 1), (cx * cy) as u64);
+                        }
+                    }
+                }
+            } else {
+                let fx = ((x * 2 + 1) * w) as f64 / (tw * 2) as f64 - 0.5;
+                let fy = ((y * 2 + 1) * h) as f64 / (th * 2) as f64 - 0.5;
+                let (ix, iy) = (fx.floor().max(0.0) as usize, fy.floor().max(0.0) as usize);
+                let (tx, ty) = (
+                    (fx - ix as f64).clamp(0.0, 1.0),
+                    (fy - iy as f64).clamp(0.0, 1.0),
+                );
+                for (dx, dy, wgt) in [
+                    (0, 0, (1.0 - tx) * (1.0 - ty)),
+                    (1, 0, tx * (1.0 - ty)),
+                    (0, 1, (1.0 - tx) * ty),
+                    (1, 1, tx * ty),
+                ] {
+                    let wt = (wgt * 1024.0) as u64;
+                    if wt > 0 {
+                        add((ix + dx).min(w - 1), (iy + dy).min(h - 1), wt);
+                    }
+                }
+            }
+            let o = (y * tw + x) * 4;
+            if a > 0 {
+                out[o] = ((r + a / 2) / a) as u8;
+                out[o + 1] = ((g + a / 2) / a) as u8;
+                out[o + 2] = ((b + a / 2) / a) as u8;
+            }
+            out[o + 3] = if n > 0 { ((a + n / 2) / n) as u8 } else { 0 };
+        }
+    }
+    out
+}
 
+// ------------------------------------------------------------- quantization
 /// 256x256 RGBA to indexed: up to 256 colours by median cut (deterministic:
 /// ties break by colour value), one palette entry reserved for transparency
 /// when any pixel is mostly transparent. Returns the texel indices and the
@@ -266,8 +325,20 @@ fn layout(template: &[u8]) -> R<(usize, usize)> {
 pub fn ssh_from_png(png: &[u8], template: &[u8]) -> R<Vec<u8>> {
     let (tex, pal) = layout(template)?;
     let (w, h, rgba) = decode_png(png)?;
-    let small = resize_square(w as usize, h as usize, &rgba);
-    let (texels, palette) = quantize(&small);
+    // The Select Event frame is wider than high (~1.47:1) and the game
+    // stretches the 256x256 member onto it. Squeeze the card to 256/1.47 so
+    // that stretch makes it square again, and centre it on a transparent
+    // canvas: the card keeps its shape instead of filling the frame.
+    const PANEL_ASPECT: f32 = 1.47;
+    let cw = ((SIDE as f32) / PANEL_ASPECT).round().max(1.0) as usize;
+    let small = resize_into(w as usize, h as usize, &rgba, cw, SIDE);
+    let mut canvas = vec![0u8; SIDE * SIDE * 4];
+    let x0 = (SIDE - cw) / 2;
+    for y in 0..SIDE {
+        canvas[(y * SIDE + x0) * 4..][..cw * 4]
+            .copy_from_slice(&small[y * cw * 4..(y + 1) * cw * 4]);
+    }
+    let (texels, palette) = quantize(&canvas);
     let mut out = template.to_vec();
     out[tex..tex + SIDE * SIDE].copy_from_slice(&texels);
     out[pal..pal + 1024].fill(0);
