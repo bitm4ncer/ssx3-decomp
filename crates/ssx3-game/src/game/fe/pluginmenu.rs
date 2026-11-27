@@ -45,6 +45,8 @@ pub struct EventPlan {
     pub template: String,
     /// The location name loaded for it (`data/worlds/<world>.big`).
     pub world: String,
+    /// The event's own picture (Select Event list), if it has one.
+    pub picture: Option<PathBuf>,
     /// The event may write the template's career record (`career = true`).
     pub career: bool,
 }
@@ -167,6 +169,7 @@ impl MenuPlan {
                     label,
                     template: e.template.clone(),
                     world: e.world.clone(),
+                    picture: e.picture.clone(),
                     career: e.career,
                 });
             }
@@ -253,9 +256,28 @@ use ssx3_plugin::hooks::Prev;
 use crate::call::{call_ptr, Flow, Unwound, VSlot};
 
 static PLAN: OnceLock<MenuPlan> = OnceLock::new();
-/// Which peaks have a usable picture of their own (`plug_<n>.ssh` in the
-/// generated `MAPGFX.BIG`); the others show the mountain.
-static PICTURES: OnceLock<Vec<bool>> = OnceLock::new();
+/// Which pictures the generated `MAPGFX.BIG` has: variant → member name.
+/// Peaks use `plug_<n>.ssh`, events `ev_<peak>_<tab>_<row>.ssh`.
+static PICTURES: OnceLock<HashMap<u32, String>> = OnceLock::new();
+
+/// The picture variant of plugin peak `p`.
+pub fn peak_variant(p: usize) -> u32 {
+    PICTURE_VARIANT + p as u32
+}
+
+/// The picture variant of event `row` in tab `tab` of plugin peak `p`.
+pub fn event_variant(p: usize, tab: usize, row: usize) -> u32 {
+    PICTURE_VARIANT + 0x100 + (p * 32 + tab * 16 + row) as u32
+}
+
+/// The MAPGFX member of that event picture.
+pub fn event_member(p: usize, tab: usize, row: usize) -> String {
+    format!("ev_{p}_{tab}_{row}.ssh")
+}
+
+fn has_picture(variant: u32) -> bool {
+    PICTURES.get().is_some_and(|m| m.contains_key(&variant))
+}
 
 /// The plan of this run (empty without plugins).
 pub fn plan() -> &'static MenuPlan {
@@ -364,32 +386,53 @@ pub fn install() {
         );
     }
     crate::event_boot::install_world_swap();
-    let pictures: Vec<bool> = self::plan()
-        .peaks
-        .iter()
-        .map(|p| match &p.picture {
-            None => false,
-            Some(path) => match std::fs::read(path)
-                .map_err(|e| e.to_string())
-                .and_then(|b| pluginpic::decode_png(&b).map(|_| ()))
-            {
-                Ok(()) => true,
-                Err(e) => {
-                    eprintln!(
-                        "[plugin-menu] picture of {} ({}): {e}; the mountain is shown instead",
-                        p.id,
-                        path.display()
-                    );
-                    false
+    // Picture members: one per peak picture, one per event picture that
+    // decodes. A picture that cannot be used is logged and leaves the
+    // mountain (or the peak's picture) in place.
+    let mut entries: Vec<(String, u32, std::path::PathBuf)> = Vec::new();
+    for p in &self::plan().peaks {
+        if let Some(path) = &p.picture {
+            entries.push((
+                pluginpic::member_name(p.index),
+                peak_variant(p.index),
+                path.clone(),
+            ));
+        }
+        for tab in p.tabs() {
+            for (row, ev) in p.events(tab).iter().enumerate() {
+                if let Some(path) = &ev.picture {
+                    entries.push((
+                        event_member(p.index, tab, row),
+                        event_variant(p.index, tab, row),
+                        path.clone(),
+                    ));
                 }
-            },
-        })
-        .collect();
-    if pictures.iter().any(|b| *b) {
+            }
+        }
+    }
+    let mut pictures: HashMap<u32, String> = HashMap::new();
+    let mut usable: Vec<(String, u32, std::path::PathBuf)> = Vec::new();
+    for (member, variant, path) in entries {
+        match std::fs::read(&path)
+            .map_err(|e| e.to_string())
+            .and_then(|b| pluginpic::decode_png(&b).map(|_| ()))
+        {
+            Ok(()) => {
+                pictures.insert(variant, member.clone());
+                usable.push((member, variant, path));
+            }
+            Err(e) => eprintln!(
+                "[plugin-menu] picture {} ({variant:#x}): {e}; the previous picture stays",
+                path.display()
+            ),
+        }
+    }
+    if !usable.is_empty() {
+        let usable = usable.clone();
         crate::native_files::register_generator(
             "DATA/UI/MAPGFX.BIG",
-            Box::new(|original| {
-                match pluginpic::patch_mapgfx(original, self::plan(), &|p| std::fs::read(p)) {
+            Box::new(move |original| {
+                match pluginpic::patch_mapgfx(original, &usable, &|p| std::fs::read(p)) {
                     Ok(bytes) => Some(bytes),
                     Err(e) => {
                         eprintln!("[plugin-menu] MAPGFX.BIG not patched, plugin peaks show the mountain: {e}");
@@ -697,7 +740,8 @@ fn context(c: &mut Cpu, this: u32, back: u32) -> Flow {
         }
         return Ok(());
     };
-    request_picture(c, this, p, back)?;
+    let variant = wanted_variant(c, this, p, mode, back)?;
+    request_picture(c, this, variant, back)?;
     if mode == 0 {
         // The peak highlight bar sits under the row (the game's own code
         // places it for its rows only).
@@ -771,24 +815,16 @@ fn help_text(c: &mut Cpu, this: u32, p: usize, tab: usize, back: u32) -> Flow {
     Ok(())
 }
 
-/// Ask the front end's async loader for the peak's picture, as the game does
+/// Ask the front end's async loader for a picture variant, as the game does
 /// for its own (`Load1PeakPic` in the screen's slot), then name our member in
 /// the request: the `|` prefix is a member of `DATA/UI/MAPGFX.BIG`.
-fn request_picture(c: &mut Cpu, this: u32, p: usize, back: u32) -> Flow {
-    let variant = PICTURE_VARIANT + p as u32;
+fn request_picture(c: &mut Cpu, this: u32, variant: u32, back: u32) -> Flow {
     c.bus.write32(this + THIS_NO_PICTURE, 0);
     if c.bus.read32(this + THIS_VARIANT) == variant {
         return Ok(());
     }
-    let own = PICTURES
-        .get()
-        .and_then(|v| v.get(p))
-        .copied()
-        .unwrap_or(false);
-    let member = if own {
-        pluginpic::member_name(p)
-    } else {
-        pluginpic::FALLBACK_MEMBER.to_string()
+    let Some(member) = PICTURES.get().and_then(|m| m.get(&variant)).cloned() else {
+        return Ok(());
     };
     let world = c.bus.read32(gp(c, GP_WORLD));
     let manager = c.bus.read32(world + 0x11c);
@@ -814,23 +850,58 @@ fn request_picture(c: &mut Cpu, this: u32, p: usize, back: u32) -> Flow {
     Ok(())
 }
 
-/// The map picture: ours for a plugin peak, the game's otherwise.
+/// The event row highlighted in tab `tab` of peak `p`, if any.
+fn highlighted_event(
+    c: &mut Cpu,
+    this: u32,
+    p: usize,
+    tab: usize,
+    back: u32,
+) -> Result<Option<usize>, Unwound> {
+    let menu = find_object(c, this, &names::locs(p, tab), back)?;
+    if menu == 0 {
+        return Ok(None);
+    }
+    let item = c.bus.read32(menu + 0xa0);
+    Ok(match row_of(c, item) {
+        Some(Widget::Event { row, .. }) => Some(row),
+        _ => None,
+    })
+}
+
+/// Which picture the screen should show: the highlighted event's own in an
+/// event list, else the peak's. Events without a picture keep the peak's.
+fn wanted_variant(c: &mut Cpu, this: u32, p: usize, mode: u32, back: u32) -> Result<u32, Unwound> {
+    if mode == 2 {
+        let tab = c.bus.read32(gp(c, GP_TAB)) as usize;
+        if let Some(row) = highlighted_event(c, this, p, tab, back)? {
+            let v = event_variant(p, tab, row);
+            if has_picture(v) {
+                return Ok(v);
+            }
+        }
+    }
+    Ok(peak_variant(p))
+}
+
+/// The map picture: ours for a plugin peak or event, the game's otherwise.
 fn load_map_image(c: &mut Cpu) {
     let this = c.g[A0][0] as u32;
     let back = c.g[RA][0] as u32;
-    let plugin = front_end(c, this) && {
-        let mode = c.bus.read32(gp(c, GP_MODE));
-        mode != 0 && SELECTED.load(Ordering::Relaxed) != NONE
-    };
+    let mode = c.bus.read32(gp(c, GP_MODE));
+    let plugin = front_end(c, this) && mode != 0 && SELECTED.load(Ordering::Relaxed) != NONE;
     if !plugin {
         return LOAD_PIC.call(c);
     }
     let p = SELECTED.load(Ordering::Relaxed) as usize;
     let (g, f) = (c.g, c.f);
-    if request_picture(c, this, p, back).is_ok() {
-        c.g = g;
-        c.f = f;
-        c.pc = back;
+    let wanted = wanted_variant(c, this, p, mode, back);
+    if let Ok(variant) = wanted {
+        if request_picture(c, this, variant, back).is_ok() {
+            c.g = g;
+            c.f = f;
+            c.pc = back;
+        }
     }
 }
 
@@ -1057,6 +1128,7 @@ mod tests {
             kind,
             template: "ARA1".to_string(),
             world: format!("w{id}"),
+            picture: None,
             career: false,
         }
     }

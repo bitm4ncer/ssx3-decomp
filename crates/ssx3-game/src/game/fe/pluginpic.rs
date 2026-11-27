@@ -12,8 +12,6 @@
 //! The PNG is untrusted: at most 4,096 pixels on a side and 16 MB, any failure
 //! falls back to the mountain picture.
 
-use crate::game::fe::pluginmenu::MenuPlan;
-
 /// Largest picture accepted, in pixels per side and in file bytes.
 pub const MAX_SIDE: u32 = 4096;
 pub const MAX_BYTES: usize = 16 << 20;
@@ -353,7 +351,7 @@ pub fn pack_bigf(members: &[(String, Vec<u8>)]) -> Vec<u8> {
 /// mountain's.
 pub fn patch_mapgfx(
     original: &[u8],
-    plan: &MenuPlan,
+    entries: &[(String, u32, std::path::PathBuf)],
     read: &dyn Fn(&std::path::Path) -> std::io::Result<Vec<u8>>,
 ) -> R<Vec<u8>> {
     let mut members = parse_bigf(original)?;
@@ -363,19 +361,18 @@ pub fn patch_mapgfx(
         .map(|(_, b)| b.clone())
         .ok_or_else(|| format!("MAPGFX.BIG has no {FALLBACK_MEMBER}"))?;
     let mut added = 0;
-    for p in &plan.peaks {
-        let Some(path) = &p.picture else { continue };
+    for (member, variant, path) in entries {
         let made = read(path)
             .map_err(|e| e.to_string())
             .and_then(|png| ssh_from_png(&png, &template));
         match made {
             Ok(ssh) => {
-                members.push((member_name(p.index), ssh));
+                members.push((member.clone(), ssh));
                 added += 1;
+                let _ = variant;
             }
             Err(e) => eprintln!(
-                "[plugin-menu] picture of {} ({}): {e}; the mountain is shown instead",
-                p.id,
+                "[plugin-menu] picture {} ({variant:#x}): {e}; the previous picture stays",
                 path.display()
             ),
         }
@@ -392,6 +389,7 @@ mod tests {
     use ssx3_plugin::manifest::Kind;
 
     use super::*;
+    use crate::game::fe::pluginmenu::MenuPlan;
 
     fn png_of(w: u32, h: u32, color: png::ColorType, data: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
@@ -591,11 +589,27 @@ mod tests {
                 kind: Kind::Race,
                 template: "ARA1".into(),
                 world: "w".into(),
+                picture: None,
                 career: false,
             }],
             problems: vec![],
         };
         MenuPlan::build(&cat)
+    }
+
+    fn entries(plan: &MenuPlan) -> Vec<(String, u32, std::path::PathBuf)> {
+        plan.peaks
+            .iter()
+            .filter_map(|p| {
+                p.picture.as_ref().map(|path| {
+                    (
+                        member_name(p.index),
+                        crate::game::fe::pluginmenu::peak_variant(p.index),
+                        path.clone(),
+                    )
+                })
+            })
+            .collect()
     }
 
     #[test]
@@ -606,23 +620,28 @@ mod tests {
         ]);
         let png = gradient_png(64, 64);
         let plan = plan_with_picture(Some("ui/peak.png"));
-        let out = patch_mapgfx(&original, &plan, &|_| Ok(png.clone())).unwrap();
+        let out = patch_mapgfx(&original, &entries(&plan), &|_| Ok(png.clone())).unwrap();
         let members = parse_bigf(&out).unwrap();
         assert_eq!(members.len(), 3);
         assert_eq!(members[2].0, "plug_0.ssh");
         assert_eq!(members[2].1.len(), template().len());
         assert_eq!(members[0], parse_bigf(&original).unwrap()[0]);
         // A picture that cannot be read or decoded: no member, an error for the caller to leave the archive alone.
-        let missing = patch_mapgfx(&original, &plan, &|_| {
+        let missing = patch_mapgfx(&original, &entries(&plan), &|_| {
             Err(std::io::ErrorKind::NotFound.into())
         });
         assert!(missing.is_err());
-        assert!(patch_mapgfx(&original, &plan, &|_| Ok(b"junk".to_vec())).is_err());
+        assert!(patch_mapgfx(&original, &entries(&plan), &|_| Ok(b"junk".to_vec())).is_err());
         // No picture: nothing to add.
-        assert!(patch_mapgfx(&original, &plan_with_picture(None), &|_| Ok(png.clone())).is_err());
+        assert!(
+            patch_mapgfx(&original, &entries(&plan_with_picture(None)), &|_| Ok(
+                png.clone()
+            ))
+            .is_err()
+        );
         // No template in the archive.
         let bare = pack_bigf(&[("x".to_string(), vec![0; 4])]);
-        assert!(patch_mapgfx(&bare, &plan, &|_| Ok(png.clone())).is_err());
+        assert!(patch_mapgfx(&bare, &entries(&plan), &|_| Ok(png.clone())).is_err());
     }
 
     #[test]
@@ -644,7 +663,7 @@ mod tests {
         assert_eq!(before.len(), 26);
         let plan = plan_with_picture(Some("x.png"));
         let png = gradient_png(512, 300);
-        let out = patch_mapgfx(&original, &plan, &|_| Ok(png.clone())).unwrap();
+        let out = patch_mapgfx(&original, &entries(&plan), &|_| Ok(png.clone())).unwrap();
         let after = parse_bigf(&out).unwrap();
         assert_eq!(after.len(), 27);
         assert_eq!(&after[..26], &before[..]);

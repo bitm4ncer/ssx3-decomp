@@ -30,6 +30,8 @@ pub struct Event {
     pub template: String,
     /// The location name the game loads (`data/worlds/<world>.big`).
     pub world: String,
+    /// The event's picture, in the plugin's content folder.
+    pub picture: Option<PathBuf>,
     /// The event may write the template's career record (opt-out of the
     /// engine's career guard; manifest `career = true`).
     pub career: bool,
@@ -88,6 +90,7 @@ impl Catalog {
                     kind: e.kind,
                     template: e.template.clone(),
                     world: e.world.clone(),
+                    picture: e.picture.as_ref().map(|pic| f.content.join(pic)),
                     career: e.career,
                 });
             }

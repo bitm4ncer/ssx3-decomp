@@ -131,6 +131,10 @@ pub struct Event {
     /// The location name the game loads: `data/worlds/<world>.big`, served
     /// from the plugin's overlay.
     pub world: String,
+    /// The event's picture (Select Event list), relative to the content
+    /// folder. Absent: the peak's picture stays.
+    #[serde(default)]
+    pub picture: Option<String>,
     /// `true`: the event's result lands in the template event's career record
     /// on the player's save (medals, best times, unlocks). Default `false`:
     /// the engine keeps plugin events out of the career and the memory card.
@@ -269,6 +273,12 @@ impl Manifest {
                 e.push(format!(
                     "event {:?}: world {:?} (letters, digits and '_', at most 15)",
                     ev.id, ev.world
+                ));
+            }
+            if ev.picture.as_deref().is_some_and(|pic| !confined(pic)) {
+                e.push(format!(
+                    "event {:?}: picture {:?} must be a relative path inside the content folder (no '..', no absolute path)",
+                    ev.id, ev.picture
                 ));
             }
         }
