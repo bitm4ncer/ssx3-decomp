@@ -62,6 +62,7 @@ pub const ITEMS: &[Item] = &[
             ("", "Fill window"),
             ("16:9", "16:9"),
             ("4:3", "4:3 (original)"),
+            ("cover", "Cover window (crop)"),
         ],
         live: true,
     },

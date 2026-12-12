@@ -148,6 +148,9 @@ pub struct Presenter {
     /// Display aspect ratio the image is fitted to (letterboxed or
     /// pillarboxed); 0 stretches it over the whole window.
     aspect: f32,
+    /// Fit inside the window (false) or cover it, cropping the overflow
+    /// (true). Menus are 4:3; cover zooms them to the window's width.
+    cover: bool,
     /// The surface needs reconfiguring (a resize, or a configure that
     /// failed: retried at the next present).
     reconfigure: bool,
@@ -353,6 +356,7 @@ impl Presenter {
             #[cfg(feature = "emu-gs")]
             buffer_path,
             aspect: 4.0 / 3.0,
+            cover: false,
             reconfigure: false,
             overlay: None,
             overlay_pipeline,
@@ -516,6 +520,11 @@ impl Presenter {
         self.aspect = aspect;
     }
 
+    /// Cover the window instead of fitting inside it (crop the overflow).
+    pub fn set_cover(&mut self, cover: bool) {
+        self.cover = cover;
+    }
+
     /// Upload an RGBA8 frame (`w`×`h`) and draw it to the window.
     pub fn render(&mut self, w: u32, h: u32, rgba: &[u32]) -> Result<(), PresentError> {
         if (w, h) != self.tex_size && w > 0 && h > 0 {
@@ -633,10 +642,10 @@ impl Presenter {
             });
             let (w, h) = (self.config.width as f32, self.config.height as f32);
             if self.aspect > 0.0 {
-                let (vw, vh) = if w / h > self.aspect {
-                    (h * self.aspect, h)
-                } else {
+                let (vw, vh) = if self.cover == (w / h > self.aspect) {
                     (w, w / self.aspect)
+                } else {
+                    (h * self.aspect, h)
                 };
                 pass.set_viewport(
                     ((w - vw) / 2.0).floor(),

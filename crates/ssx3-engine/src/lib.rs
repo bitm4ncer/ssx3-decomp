@@ -599,6 +599,11 @@ impl Engine {
         render::fov(&*self.settings)
     }
 
+    /// True while the rider is airborne (chase camera's view of it).
+    pub fn airborne(&self) -> bool {
+        ssx3_game::chase::airborne()
+    }
+
     /// `SSX3_RESOLUTION`: the fraction of the surface's pixels rendered.
     pub fn resolution(&self) -> f32 {
         render::resolution(&*self.settings)

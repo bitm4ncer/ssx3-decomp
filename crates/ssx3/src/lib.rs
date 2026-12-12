@@ -49,6 +49,15 @@ struct App {
     fps_mark: Instant,
     /// Pad 1 buttons held on the keyboard / on a game controller (libpad bits).
     keys: u16,
+    /// Stick-tricks latch: arm per axis once the stick is centred, and a
+    /// pulse per d-pad direction so a held stick cannot repeat a trick.
+    stick_arm: [bool; 2],
+    stick_pulse: [u8; 4],
+    /// Held horizontal direction from the stick (+1 right, -1 left): spins
+    /// need a held d-pad, unlike flips, which are latched pulses.
+    stick_x: i8,
+    /// Held vertical direction from the stick while airborne (+1 up, -1 down).
+    stick_y: i8,
     gilrs: Option<gilrs::Gilrs>,
     /// Ticket of the previous frame's display request (MTGS): the window
     /// shows frame N-1 (or newer) while the GS thread finishes frame N.
@@ -158,6 +167,58 @@ impl App {
                         }
                     }
                 }
+                // SSX3_STICK_TRICKS=right|left: the chosen stick also presses
+                // the d-pad, so trick combos work without reaching for it.
+                // The original game has no such option; off by default.
+                //
+                // Latch: a direction only fires after the axis was centred
+                // (push to speed up, then take off, must not flip), and each
+                // push is a short pulse instead of a held d-pad, so holding
+                // the stick never repeats a trick.
+                if port == 0 {
+                    if let Some((ax, ay)) = match ssx3_core::config::var("SSX3_STICK_TRICKS")
+                        .unwrap_or_default()
+                        .as_str()
+                    {
+                        "right" => Some((gilrs::Axis::RightStickX, gilrs::Axis::RightStickY)),
+                        "left" => Some((gilrs::Axis::LeftStickX, gilrs::Axis::LeftStickY)),
+                        _ => None,
+                    } {
+                        const LOW: f32 = 0.25;
+                        const HIGH: f32 = 0.6;
+                        const PULSE: u8 = 12; // ~200 ms at 60 Hz
+                        let x = pad.value(ax);
+                        let y = pad.value(ay);
+                        // Horizontal: hold the d-pad while the stick is held,
+                        // so a spin keeps turning past 360. Re-arm at centre.
+                        if x.abs() < LOW {
+                            self.stick_x = 0;
+                            self.stick_arm[0] = true;
+                        }
+                        if self.stick_arm[0] && x.abs() > HIGH {
+                            self.stick_x = if x > 0.0 { 1 } else { -1 };
+                            self.stick_arm[0] = false;
+                        }
+                        // Vertical: only in the air, then held, so rolls keep
+                        // turning like the d-pad. On the ground the stick is
+                        // acceleration/steering, never a trick.
+                        if !self.engine.airborne() {
+                            self.stick_y = 0;
+                            if y.abs() < LOW {
+                                self.stick_arm[1] = true;
+                            }
+                        } else {
+                            if y.abs() < LOW {
+                                self.stick_y = 0;
+                                self.stick_arm[1] = true;
+                            }
+                            if self.stick_arm[1] && y.abs() > HIGH {
+                                self.stick_y = if y > 0.0 { 1 } else { -1 };
+                                self.stick_arm[1] = false;
+                            }
+                        }
+                    }
+                }
                 // PS2 sticks: 0 = left/up, 0xFF = right/down; gilrs Y is up-positive.
                 let axis = |a: gilrs::Axis, flip: bool| {
                     let v = pad.value(a);
@@ -171,6 +232,24 @@ impl App {
                     axis(gilrs::Axis::LeftStickY, true),
                 ];
             }
+        }
+        for p in &mut self.stick_pulse {
+            *p = p.saturating_sub(1);
+        }
+        for (i, bit) in [(0u8, 1u16 << 4), (1, 1 << 5), (2, 1 << 6), (3, 1 << 7)] {
+            if self.stick_pulse[i as usize] > 0 {
+                state[0].0 |= bit;
+            }
+        }
+        match self.stick_x {
+            1 => state[0].0 |= 1 << 5,
+            -1 => state[0].0 |= 1 << 7,
+            _ => {}
+        }
+        match self.stick_y {
+            1 => state[0].0 |= 1 << 4,
+            -1 => state[0].0 |= 1 << 6,
+            _ => {}
         }
         if open_menu && self.menu.is_none() {
             self.toggle_menu();
@@ -445,6 +524,9 @@ impl App {
         if let Some(p) = self.presenter.as_mut() {
             // Rendering at the window's size fills it exactly.
             let native_fill = self.engine.native_image() && self.engine.follows_surface();
+            p.set_cover(
+                ssx3_core::config::var("SSX3_ASPECT").as_deref() == Some("cover"),
+            );
             p.set_aspect(if native_fill {
                 self.engine.aspect_box().unwrap_or(0.0)
             } else {
@@ -669,6 +751,10 @@ pub fn run(plugins: Vec<Box<dyn ssx3_engine::ssx3_plugin::Plugin>>) {
         suspended: false,
         restart_pending: false,
         preview: 0,
+        stick_arm: [false, false],
+        stick_pulse: [0; 4],
+        stick_x: 0,
+        stick_y: 0,
         gilrs: gilrs::Gilrs::new()
             .map(|g| {
                 let pads: Vec<String> = g.gamepads().map(|(_, p)| p.name().to_string()).collect();

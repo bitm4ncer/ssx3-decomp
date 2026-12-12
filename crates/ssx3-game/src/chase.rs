@@ -1033,6 +1033,15 @@ impl RiderCamState {
     }
 }
 
+/// True while the chase camera sees the rider in the air. Mirrored for the
+/// front end's input layer (stick tricks: flips only in the air).
+pub static AIRBORNE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+pub fn airborne() -> bool {
+    AIRBORNE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Smoothed chase fields (`ChaseCameraAlgorithm`, camera.md).
 trait ChaseFilters {
     fn fov(self) -> Addr;
@@ -1138,6 +1147,7 @@ pub fn apply_target_height(c: &mut Cpu) {
         let one = FpuF32::ONE;
         let ramp = (over * gp_const(c, TARGET_SPEED_SCALE_GP)).min(one);
         let air = lw(c, st.is_air());
+        AIRBORNE.store(air != 0, std::sync::atomic::Ordering::Relaxed);
         c.g[V0][0] = air;
         let slope = if air == 0 {
             c.cycles += 1;
@@ -1470,6 +1480,7 @@ pub fn apply_camera_height(c: &mut Cpu) {
             }
         };
         let air = lw(c, st.is_air());
+        AIRBORNE.store(air != 0, std::sync::atomic::Ordering::Relaxed);
         c.g[V0][0] = air;
 
         // Slope bonus (held while airborne).
@@ -2161,6 +2172,7 @@ pub fn apply_low_speed_hold(c: &mut Cpu) {
         } else {
             c.cycles += 3;
             let air = lw(c, st.is_air());
+        AIRBORNE.store(air != 0, std::sync::atomic::Ordering::Relaxed);
             c.g[V0][0] = air;
             if air != 0 {
                 false
@@ -2398,6 +2410,7 @@ pub fn update_air_transitions(c: &mut Cpu) {
         let sp = Addr(frame.at(c, 0));
         sp.off(0x50).write_u32(c, c.f[20]);
         let air = lw(c, st.is_air());
+        AIRBORNE.store(air != 0, std::sync::atomic::Ordering::Relaxed);
         c.g[V0][0] = air;
         c.g[S0][0] = c.g[A0][0];
 
@@ -2413,6 +2426,7 @@ pub fn update_air_transitions(c: &mut Cpu) {
                 air_swing_set_up(algo).sw(c, 0);
             }
             let air = lw(c, st.is_air());
+        AIRBORNE.store(air != 0, std::sync::atomic::Ordering::Relaxed);
             c.g[V0][0] = air;
             c.cycles += 2;
             air != 0
@@ -2424,6 +2438,7 @@ pub fn update_air_transitions(c: &mut Cpu) {
                 takeoff(c, algo, st, sp)?;
                 c.cycles += 1;
                 let air = lw(c, st.is_air());
+        AIRBORNE.store(air != 0, std::sync::atomic::Ordering::Relaxed);
                 c.g[V0][0] = air;
                 c.cycles += 2;
                 air != 0
