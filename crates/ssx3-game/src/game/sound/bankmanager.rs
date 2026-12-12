@@ -3522,6 +3522,17 @@ pub fn snd_bank_man_load_bank_2(c: &mut Cpu) {
 /// or a race type 6 to 11), else the normal music bank, then the fade-in
 /// reset. Does nothing when a replay plays and `self+0x6294` is clear.
 pub fn ssx_audio_system_play_music(c: &mut Cpu) {
+    if std::env::var_os("SSX3_TRACE_MUSIC").is_some() {
+        let this = c.g[A0][0] as u32;
+        eprintln!(
+            "[music] play_music a1={} a2={} a3={} a4={} mode={}",
+            c.g[A1][0] as u32,
+            c.g[A2][0] as u32,
+            c.g[A3][0] as u32,
+            c.g[T0][0] as u32,
+            Addr(this).off(0x608c).read_u32(c)
+        );
+    }
     guest(c, |c| {
         let frame = Frame { size: 0xe0 };
         'b_28d464: {
@@ -4047,6 +4058,19 @@ pub fn ssx_audio_system_play_music(c: &mut Cpu) {
     unused_labels
 )]
 pub fn ssx_audio_system_set_music_mode(c: &mut Cpu) {
+    if let Some(v) = std::env::var_os("SSX3_FORCE_RADIO_MODE") {
+        if let Ok(n) = v.to_string_lossy().parse::<u64>() {
+            c.g[A1][0] = n;
+        }
+    }
+    if std::env::var_os("SSX3_TRACE_MUSIC").is_some() {
+        let this = c.g[A0][0] as u32;
+        eprintln!(
+            "[music] set_mode old={} new={}",
+            Addr(this).off(0x608c).read_u32(c),
+            c.g[A1][0] as u32
+        );
+    }
     'b_28c2bc: {
         'b_28c2b8: {
             c.cycles += 9;

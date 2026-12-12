@@ -898,6 +898,27 @@ pub fn ssx_audio_update(c: &mut Cpu) {
         frame.save_fpr(c, 20, 0x20);
         let sys = reg(c, A0);
         set_reg(c, S0, sys);
+        if dbg_music_on() {
+            let mp = gp_lw(c, gp::MUSIC_PLAYER as i32) as u32;
+            let inst = Addr(mp.wrapping_add(0x408)).read_u32(c);
+            if inst != 0 {
+                static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if n % 30 == 0 {
+                    eprintln!(
+                        "[music] probe cur={} tag={} playing={} loop={} ovl_req={} vol_on={} h1={:#x} h2={:#x}",
+                        Addr(mp.wrapping_add(0x3f0)).read_u32(c),
+                        Addr(inst.wrapping_add(0x58)).read_u32(c),
+                        Addr(mp.wrapping_add(0x418)).read_u32(c),
+                        Addr(inst.wrapping_add(0x38)).read_u32(c),
+                        Addr(inst.wrapping_add(0x50)).read_u32(c),
+                        Addr(inst.wrapping_add(0x54)).read_u32(c),
+                        Addr(inst.wrapping_add(0x1c)).read_u32(c),
+                        Addr(inst.wrapping_add(0x20)).read_u32(c),
+                    );
+                }
+            }
+        }
         frame.save_ra(c, 0);
         c.f[20] = c.f[12];
         call_ptr(c, table::TINT_POLL_FLASH_SOUND, 0x0028_5c14)?;
@@ -2959,6 +2980,13 @@ pub fn song_instance_update(c: &mut Cpu) {
             set_reg(c, A0, mp);
             callee::MUSIC_IS_SONG_DATA_LOADED.call(c, 0x002b_2214)?;
             let loaded = reg(c, V0) != 0;
+            if dbg_music_on() {
+                eprintln!(
+                    "[music] song_update song={song:#x} mpf_loaded={} path={:?}",
+                    loaded,
+                    dbg_cstr(c, song.wrapping_add(0x60))
+                );
+            }
             let mp = gp_lw(c, gp::MUSIC_PLAYER as i32);
             set_reg(c, A0, mp);
             if loaded {
@@ -3046,8 +3074,36 @@ pub fn song_instance_update(c: &mut Cpu) {
 }
 
 /// The registration step of [`song_instance_update`].
+fn dbg_music_on() -> bool {
+    std::env::var_os("SSX3_TRACE_MUSIC").is_some()
+}
+
+fn dbg_cstr(c: &mut Cpu, a: u64) -> String {
+    let mut s = String::new();
+    let base = a as u32;
+    for i in 0..64u32 {
+        let b = Addr(base.wrapping_add(i)).read_u8(c);
+        if b == 0 {
+            break;
+        }
+        s.push(b as char);
+    }
+    s
+}
+
 fn register_song(c: &mut Cpu, frame: Frame, song: u64) -> Flow {
     c.cycles += 31;
+    if dbg_music_on() {
+        let data = lw_at(c, song, 0);
+        eprintln!(
+            "[music] register_song song={song:#x} path={:?} mus={:?} loop0={:?} tracks={} banks={}",
+            dbg_cstr(c, song.wrapping_add(0x60)),
+            dbg_cstr(c, data.wrapping_add(0x20)),
+            dbg_cstr(c, data.wrapping_add(0x44)),
+            lw_at(c, data, 0x40),
+            lw_at(c, data, 0x3c)
+        );
+    }
     set_reg(c, V0, 1);
     sw_at(c, song, 0x2c, 1);
     let name = addiu(song, 0x60);
@@ -3055,8 +3111,19 @@ fn register_song(c: &mut Cpu, frame: Frame, song: u64) -> Flow {
     callee::MUSIC_GET_SONG_DATA_BUFFER.call(c, 0x002b_222c)?;
     let handle_out = addiu(song, 4);
     set_reg(c, S2, handle_out);
+    let mpf = reg(c, V0);
     set_reg(c, A0, reg(c, V0));
     call_ptr(c, table::PATH_ADD_MAP, 0x002b_2238)?;
+    if dbg_music_on() {
+        eprintln!(
+            "[music] add_map mpf={:#x} ret={:#x} stream_buf={:#x} overlay_buf={:#x} opts={:#x}",
+            mpf,
+            reg(c, V0),
+            lw_at(c, song, 0x24),
+            lw_at(c, song, 0x28),
+            lw_at(c, song, 4)
+        );
+    }
     let data = lw_at(c, song, 0);
     set_reg(c, V0, 0x004a_0000);
     let fmt = 0x004a_36e0u64;
@@ -3067,6 +3134,9 @@ fn register_song(c: &mut Cpu, frame: Frame, song: u64) -> Flow {
     set_reg(c, A2, name);
     call_ptr(c, table::SPRINTF, 0x002b_2258)?;
     add_track(c, song, 1, 0x24, [0x1f4, 2, 0x96, 0x37000], 0x002b_2284)?;
+    if dbg_music_on() {
+        eprintln!("[music] add_track 1 handle={:#x}", reg(c, V0));
+    }
     let data = lw_at(c, song, 0);
     set_reg(c, A3, data);
     sw_at(c, song, 0x1c, reg(c, V0));
@@ -3080,6 +3150,9 @@ fn register_song(c: &mut Cpu, frame: Frame, song: u64) -> Flow {
         set_reg(c, A3, addiu(data, 0x44));
         call_ptr(c, table::SPRINTF, 0x002b_22a8)?;
         add_track(c, song, 2, 0x28, [0xa, 1, 0, 0x6a400], 0x002b_22d4)?;
+        if dbg_music_on() {
+            eprintln!("[music] add_track 2 handle={:#x}", reg(c, V0));
+        }
         sw_at(c, song, 0x20, reg(c, V0));
     }
     let _ = frame;
@@ -3109,11 +3182,22 @@ fn add_track(c: &mut Cpu, song: u64, n: u64, field: u32, args: [u64; 4], ret: u3
     set_reg(c, T0, args[1]);
     set_reg(c, T1, args[2]);
     set_reg(c, T3, args[3]);
+    if dbg_music_on() {
+        eprintln!(
+            "[music] add_track_in n={n} name={:?} a2={} a3={:#x} t0={} t1={} t2={:#x} t3={:#x}",
+            dbg_cstr(c, reg(c, SP)),
+            reg(c, A2),
+            reg(c, A3),
+            reg(c, T0),
+            reg(c, T1),
+            reg(c, T2),
+            reg(c, T3)
+        );
+    }
     call_ptr(c, table::PATH_ADD_TRACK, ret)
 }
 
-fn song_exit(c: &mut Cpu, frame: Frame, restore_s0: bool) {
-    if restore_s0 {
+fn song_exit(c: &mut Cpu, frame: Frame, restore_s0: bool) {    if restore_s0 {
         c.cycles += 1;
         frame.restore(c, S0, 0x140);
     }

@@ -12737,6 +12737,25 @@ pub fn bank_monitor_kill_timers_by_callback(c: &mut Cpu) {
 /// current one; creates its `SongInstance` (+0x408), loads the loop bank and
 /// marks the player playing (+0x418 = 1, +0x41c = -1).
 pub fn music_player_start_song(c: &mut Cpu) {
+    if std::env::var_os("SSX3_TRACE_MUSIC").is_some() {
+        let name = c.g[A1][0] as u32;
+        let mut s = String::new();
+        if name != 0 {
+            for i in 0..16u32 {
+                let b = Addr(name.wrapping_add(i)).read_u8(c);
+                if b == 0 {
+                    break;
+                }
+                s.push(b as char);
+            }
+        }
+        eprintln!(
+            "[music] start_song name={:?} a2={} a3={}",
+            s,
+            c.g[A2][0] as u32,
+            c.g[A3][0] as u32
+        );
+    }
     guest(c, |c| {
         'b_2b396c: {
             c.cycles += 30;

@@ -2105,6 +2105,14 @@ pub fn ssx_audio_system_on_reset_race(c: &mut Cpu) {
 /// front-end music (depending on the two song slots), kill bank timers and
 /// unload the front-end bank.
 pub fn ssx_audio_system_unload_front_end_audio(c: &mut Cpu) {
+    if std::env::var_os("SSX3_TRACE_MUSIC").is_some() {
+        let this = c.g[A0][0] as u32;
+        eprintln!(
+            "[music] fe_purge mode={} fe_mode={}",
+            Addr(this).off(0x608c).read_u32(c),
+            Addr(this).off(0x6090).read_u32(c)
+        );
+    }
     guest(c, |c| {
         let frame = Frame::open(c, 0x20);
         'end: {
@@ -4416,6 +4424,12 @@ pub fn ssx_audio_system_enter_game(c: &mut Cpu) {
 pub fn ssx_audio_system_load_front_end_audio(c: &mut Cpu) {
     if c.pc != 0x0028_5fb0 {
         return ee::s07::f_00285fb0__generated(c);
+    }
+    if let Some(v) = std::env::var_os("SSX3_FORCE_FE_RADIO_MODE") {
+        if let Ok(n) = v.to_string_lossy().parse::<u64>() {
+            let this = c.g[A0][0] as u32;
+            c.sw(this.wrapping_add(0x608c), n);
+        }
     }
     guest(c, |c| {
         c.cycles += 28;
