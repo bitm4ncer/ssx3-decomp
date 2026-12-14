@@ -114,7 +114,9 @@ maximum shared texture range across prepared archives before FX initialize.
 
 Each archive also replaces ASKY's model, instance, materials and textures with
 that course's original Tricky sky dome, centered through the native SkyBox
-path. Original course lightmaps and instance lighting retain their source
+path. Tricky's sky is a cylinder that ends 19 degrees above the horizon and
+is open there; the importer closes it with one more mesh and a texture of
+its own, made from the colours of the rim (`ssx3_tricky_sky.py`). Original course lightmaps and instance lighting retain their source
 colors. Original non-sky section bytes and IDs are preserved. The template's
 terrain connectors are excluded from custom residency; returning to a retail
 peak restores the leased map slot and residency row.
