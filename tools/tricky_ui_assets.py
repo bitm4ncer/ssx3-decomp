@@ -77,21 +77,31 @@ def _png_rgba(width: int, height: int, rgba: bytes) -> bytes:
             + chunk(b"IEND", b""))
 
 
+def card_rgba(card: bytes) -> bytes:
+    """A 256x256 indexed card as RGBA8, for a PNG.
+
+    A PNG wants each colour where the texels index it. `native_shps` stores
+    the palette the way the GS addresses it (`_psmt8_palette`, index bits 3
+    and 4 exchanged); that order is wrong here, so a palette that is already
+    stored that way (flag 0x2000) is put back.
+    """
+    size = int.from_bytes(card[1:4], "little")
+    colors = bytes(card[size + 16:size + 16 + 1024])
+    if struct.unpack_from("<I", card, size + 12)[0] & 0x2000:
+        colors = _psmt8_palette(colors)
+    rgba = bytearray()
+    for index in card[16:16 + 65536]:
+        r, g, b, a = colors[index * 4:index * 4 + 4]
+        rgba += bytes((r, g, b, min(255, a * 2)))
+    return bytes(rgba)
+
+
 def peak_picture(tricky_iso: Path, out_png: Path) -> None:
     """The picture of `[[peak]] picture` in plugin.toml: the Tricky logo card as
     a PNG (made from the user's disc into the cache folder, never into git)."""
-    logo = _logo_card(tricky_iso)
-    size = int.from_bytes(logo[1:4], "little")
-    colors = bytes(logo[size + 16:size + 16 + 1024])
-    if not struct.unpack_from("<I", logo, size + 12)[0] & 0x2000:
-        colors = _psmt8_palette(colors)
-    pixels = logo[16:16 + 65536]
-    rgba = bytearray()
-    for index in pixels:
-        r, g, b, a = colors[index * 4:index * 4 + 4]
-        rgba += bytes((r, g, b, min(255, a * 2)))
+    rgba = card_rgba(_logo_card(tricky_iso))
     out_png.parent.mkdir(parents=True, exist_ok=True)
-    out_png.write_bytes(_png_rgba(256, 256, bytes(rgba)))
+    out_png.write_bytes(_png_rgba(256, 256, rgba))
 
 
 def prepare(tricky_iso: Path, overlay: Path, ssx3_iso: Path = Path("SSX 3 (USA).iso")) -> None:
